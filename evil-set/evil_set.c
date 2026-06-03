@@ -13,6 +13,8 @@
 
 #define MAX_IFACES 64
 
+enum mode { MODE_RUN, MODE_INSTALL, MODE_UNINSTALL };
+
 static volatile sig_atomic_t exiting;
 
 static void sig_handler(int sig)
@@ -75,7 +77,6 @@ static void detach_all(void)
 	for (int i = 0; i < num_attached; i++) {
 		struct tc_attach *a = &attachments[i];
 
-		/* For detach: keep handle/priority from attach, clear the rest */
 		a->opts.flags = 0;
 		a->opts.prog_fd = 0;
 		a->opts.prog_id = 0;
@@ -87,6 +88,45 @@ static void detach_all(void)
 		else
 			printf("  %s: detached\n", a->name);
 	}
+}
+
+static int uninstall_tc(const char *iface)
+{
+	printf("Uninstalling evil-set (TC egress):\n");
+
+	if (iface) {
+		int ifindex = if_nametoindex(iface);
+		if (!ifindex) {
+			fprintf(stderr, "Interface %s not found\n", iface);
+			return 1;
+		}
+		struct bpf_tc_hook hook = {};
+		hook.sz = sizeof(hook);
+		hook.ifindex = ifindex;
+		hook.attach_point = BPF_TC_EGRESS;
+		if (bpf_tc_hook_destroy(&hook))
+			fprintf(stderr, "  %s: not installed\n", iface);
+		else
+			printf("  %s: removed\n", iface);
+	} else {
+		struct if_nameindex *ifs = if_nameindex();
+		if (!ifs) {
+			perror("if_nameindex");
+			return 1;
+		}
+		for (int i = 0; ifs[i].if_index; i++) {
+			if (strcmp(ifs[i].if_name, "lo") == 0)
+				continue;
+			struct bpf_tc_hook hook = {};
+			hook.sz = sizeof(hook);
+			hook.ifindex = ifs[i].if_index;
+			hook.attach_point = BPF_TC_EGRESS;
+			if (!bpf_tc_hook_destroy(&hook))
+				printf("  %s: removed\n", ifs[i].if_name);
+		}
+		if_freenameindex(ifs);
+	}
+	return 0;
 }
 
 static void print_stats(int map_fd, int final)
@@ -126,23 +166,29 @@ static int add_excluded_port(int map_fd, unsigned int port)
 static void usage(const char *prog)
 {
 	fprintf(stderr,
-		"Usage: %s [-i interface] [-x ports]\n"
+		"Usage: %s [-d | -u] [-i interface] [-x ports]\n"
 		"\n"
 		"Sets the RFC 3514 evil bit on all outbound IPv4 packets.\n"
 		"\n"
+		"Modes:\n"
+		"  (default)  Attach, show live stats, detach on Ctrl+C\n"
+		"  -d         Install and exit (program persists in kernel)\n"
+		"  -u         Uninstall a previously installed program\n"
+		"\n"
 		"Options:\n"
-		"  -i IFACE  Attach to specific interface (default: all non-loopback)\n"
-		"  -x PORTS  Comma-separated ports to exclude (e.g. -x 22,53)\n"
-		"  -h        Show this help\n", prog);
+		"  -i IFACE   Attach to specific interface (default: all non-loopback)\n"
+		"  -x PORTS   Comma-separated ports to exclude (e.g. -x 22,53)\n"
+		"  -h         Show this help\n", prog);
 }
 
 int main(int argc, char **argv)
 {
 	const char *iface = NULL;
 	const char *exclude_str = NULL;
+	enum mode mode = MODE_RUN;
 	int opt;
 
-	while ((opt = getopt(argc, argv, "hi:x:")) != -1) {
+	while ((opt = getopt(argc, argv, "hdui:x:")) != -1) {
 		switch (opt) {
 		case 'i':
 			iface = optarg;
@@ -150,11 +196,20 @@ int main(int argc, char **argv)
 		case 'x':
 			exclude_str = optarg;
 			break;
+		case 'd':
+			mode = MODE_INSTALL;
+			break;
+		case 'u':
+			mode = MODE_UNINSTALL;
+			break;
 		default:
 			usage(argv[0]);
 			return opt == 'h' ? 0 : 1;
 		}
 	}
+
+	if (mode == MODE_UNINSTALL)
+		return uninstall_tc(iface);
 
 	signal(SIGINT, sig_handler);
 	signal(SIGTERM, sig_handler);
@@ -169,7 +224,6 @@ int main(int argc, char **argv)
 	int stats_fd = bpf_map__fd(skel->maps.stats);
 	int exclude_fd = bpf_map__fd(skel->maps.excluded_ports);
 
-	/* Populate excluded ports map */
 	if (exclude_str) {
 		char buf[256];
 		strncpy(buf, exclude_str, sizeof(buf) - 1);
@@ -222,6 +276,13 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
+	if (mode == MODE_INSTALL) {
+		printf("Installed. Use '%s -u' to uninstall.\n", argv[0]);
+		evil_set_bpf__destroy(skel);
+		return 0;
+	}
+
+	/* MODE_RUN: live stats until Ctrl+C */
 	printf("Running... Ctrl+C to stop\n\n");
 
 	while (!exiting) {
