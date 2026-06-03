@@ -10,6 +10,19 @@ struct {
 	__type(value, __u64);
 } stats SEC(".maps");
 
+struct {
+	__uint(type, BPF_MAP_TYPE_HASH);
+	__uint(max_entries, MAX_EXCLUDED_PORTS);
+	__type(key, __u32);
+	__type(value, __u8);
+} excluded_ports SEC(".maps");
+
+/* First 4 bytes of TCP/UDP headers share the same layout */
+struct port_hdr {
+	__be16 source;
+	__be16 dest;
+};
+
 SEC("tc")
 int evil_set(struct __sk_buff *skb)
 {
@@ -32,6 +45,20 @@ int evil_set(struct __sk_buff *skb)
 	__u64 *val = bpf_map_lookup_elem(&stats, &key);
 	if (val)
 		__sync_fetch_and_add(val, 1);
+
+	/* Check port exclusions for TCP/UDP */
+	if (ip->protocol == IPPROTO_TCP || ip->protocol == IPPROTO_UDP) {
+		struct port_hdr *ports = (void *)ip + (ip->ihl * 4);
+		if ((void *)(ports + 1) > data_end)
+			return TC_ACT_OK;
+
+		__u32 port = bpf_ntohs(ports->source);
+		if (bpf_map_lookup_elem(&excluded_ports, &port))
+			return TC_ACT_OK;
+		port = bpf_ntohs(ports->dest);
+		if (bpf_map_lookup_elem(&excluded_ports, &port))
+			return TC_ACT_OK;
+	}
 
 	/* Check if evil bit is already set */
 	__u16 old_frag = ip->frag_off;

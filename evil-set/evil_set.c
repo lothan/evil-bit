@@ -112,27 +112,43 @@ static void print_stats(int map_fd, int final)
 	fflush(stdout);
 }
 
+static int add_excluded_port(int map_fd, unsigned int port)
+{
+	if (port > 65535) {
+		fprintf(stderr, "Invalid port: %u\n", port);
+		return -1;
+	}
+	__u32 key = port;
+	__u8 val = 1;
+	return bpf_map_update_elem(map_fd, &key, &val, BPF_ANY);
+}
+
 static void usage(const char *prog)
 {
 	fprintf(stderr,
-		"Usage: %s [-i interface]\n"
+		"Usage: %s [-i interface] [-x ports]\n"
 		"\n"
 		"Sets the RFC 3514 evil bit on all outbound IPv4 packets.\n"
 		"\n"
 		"Options:\n"
 		"  -i IFACE  Attach to specific interface (default: all non-loopback)\n"
+		"  -x PORTS  Comma-separated ports to exclude (e.g. -x 22,53)\n"
 		"  -h        Show this help\n", prog);
 }
 
 int main(int argc, char **argv)
 {
 	const char *iface = NULL;
+	const char *exclude_str = NULL;
 	int opt;
 
-	while ((opt = getopt(argc, argv, "hi:")) != -1) {
+	while ((opt = getopt(argc, argv, "hi:x:")) != -1) {
 		switch (opt) {
 		case 'i':
 			iface = optarg;
+			break;
+		case 'x':
+			exclude_str = optarg;
 			break;
 		default:
 			usage(argv[0]);
@@ -150,7 +166,27 @@ int main(int argc, char **argv)
 	}
 
 	int prog_fd = bpf_program__fd(skel->progs.evil_set);
-	int map_fd = bpf_map__fd(skel->maps.stats);
+	int stats_fd = bpf_map__fd(skel->maps.stats);
+	int exclude_fd = bpf_map__fd(skel->maps.excluded_ports);
+
+	/* Populate excluded ports map */
+	if (exclude_str) {
+		char buf[256];
+		strncpy(buf, exclude_str, sizeof(buf) - 1);
+		buf[sizeof(buf) - 1] = '\0';
+
+		printf("Excluding ports:");
+		char *token = strtok(buf, ",");
+		while (token) {
+			unsigned int port = atoi(token);
+			if (add_excluded_port(exclude_fd, port) < 0)
+				fprintf(stderr, "Warning: failed to exclude port %u\n", port);
+			else
+				printf(" %u", port);
+			token = strtok(NULL, ",");
+		}
+		printf("\n");
+	}
 
 	printf("Attaching evil-set (TC egress):\n");
 
@@ -189,12 +225,12 @@ int main(int argc, char **argv)
 	printf("Running... Ctrl+C to stop\n\n");
 
 	while (!exiting) {
-		print_stats(map_fd, 0);
+		print_stats(stats_fd, 0);
 		sleep(1);
 	}
 
 	printf("\n\nFinal: ");
-	print_stats(map_fd, 1);
+	print_stats(stats_fd, 1);
 
 	printf("\nCleaning up:\n");
 	detach_all();

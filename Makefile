@@ -59,7 +59,18 @@ dist:
 	./build.sh
 
 test: dist
-	./test/e2e.sh
+	@failed=0; \
+	for t in test/*.sh; do \
+		echo "=== Running $$t ==="; \
+		if $$t; then \
+			echo "=== $$t: OK ==="; \
+		else \
+			echo "=== $$t: FAILED ==="; \
+			failed=1; \
+		fi; \
+		echo; \
+	done; \
+	if [ $$failed -eq 1 ]; then exit 1; fi
 
 # --- clean ---
 

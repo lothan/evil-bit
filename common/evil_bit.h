@@ -19,10 +19,14 @@
 #define STAT_ENTRIES   2
 
 /* Constants not provided by vmlinux.h */
-#define ETH_P_IP   0x0800
-#define ETH_HLEN   14
-#define TC_ACT_OK  0
-#define XDP_DROP   1
-#define XDP_PASS   2
+#define ETH_P_IP      0x0800
+#define ETH_HLEN      14
+#define TC_ACT_OK     0
+#define XDP_DROP      1
+#define XDP_PASS      2
+#define IPPROTO_TCP   6
+#define IPPROTO_UDP   17
+
+#define MAX_EXCLUDED_PORTS 64
 
 #endif /* __EVIL_BIT_H */
