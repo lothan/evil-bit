@@ -15,7 +15,7 @@ LDLIBS     := -lbpf -lelf -lz
 
 TARGETS := evil-set/evil-set evil-filter/evil-filter
 
-.PHONY: all clean
+.PHONY: all clean dist test setup reset
 
 all: $(TARGETS)
 
@@ -46,9 +46,25 @@ evil-filter/evil_filter.skel.h: evil-filter/evil_filter.bpf.o
 evil-filter/evil-filter: evil-filter/evil_filter.c evil-filter/evil_filter.skel.h common/evil_bit.h
 	$(CC) $(CFLAGS) -Ievil-filter $< -o $@ $(LDFLAGS) $(LDLIBS)
 
+# --- Incus VM workflow ---
+
+setup:
+	./setup.sh
+
+reset:
+	incus image delete evil-bit-dev 2>/dev/null || true
+	./setup.sh
+
+dist:
+	./build.sh
+
+test: dist
+	./test/e2e.sh
+
 # --- clean ---
 
 clean:
 	rm -f vmlinux.h
 	rm -f evil-set/evil_set.bpf.o evil-set/evil_set.skel.h evil-set/evil-set
 	rm -f evil-filter/evil_filter.bpf.o evil-filter/evil_filter.skel.h evil-filter/evil-filter
+	rm -rf dist
