@@ -3,6 +3,8 @@
 #include <bpf/bpf_endian.h>
 #include "common/evil_bit.h"
 
+volatile const int evil_only = 0;
+
 struct {
 	__uint(type, BPF_MAP_TYPE_ARRAY);
 	__uint(max_entries, STAT_ENTRIES);
@@ -33,8 +35,10 @@ int evil_filter(struct xdp_md *ctx)
 	if (val)
 		__sync_fetch_and_add(val, 1);
 
-	/* Drop packets with the evil bit set */
-	if (ip->frag_off & bpf_htons(EVIL_BIT)) {
+	int is_evil = !!(ip->frag_off & bpf_htons(EVIL_BIT));
+	int drop = evil_only ? !is_evil : is_evil;
+
+	if (drop) {
 		key = STAT_KEY_EVIL;
 		val = bpf_map_lookup_elem(&stats, &key);
 		if (val)

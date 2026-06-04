@@ -98,7 +98,7 @@ static int uninstall_xdp(const char *iface)
 	return 0;
 }
 
-static void print_stats(int map_fd, int final)
+static void print_stats(int map_fd, int evil_only, int final)
 {
 	__u32 key;
 	__u64 total = 0, dropped = 0;
@@ -109,22 +109,23 @@ static void print_stats(int map_fd, int final)
 	bpf_map_lookup_elem(map_fd, &key, &dropped);
 
 	double pct = total > 0 ? (double)dropped / total * 100.0 : 0.0;
+	const char *label = evil_only ? "non-evil dropped" : "evil dropped";
 
 	if (final)
-		printf("[evil-filter] %llu total, %llu dropped (%.1f%%)\n",
+		printf("[evil-filter] %llu total, %llu %s (%.1f%%)\n",
 			(unsigned long long)total,
-			(unsigned long long)dropped, pct);
+			(unsigned long long)dropped, label, pct);
 	else
-		printf("\r[evil-filter] %llu total, %llu dropped (%.1f%%)    ",
+		printf("\r[evil-filter] %llu total, %llu %s (%.1f%%)    ",
 			(unsigned long long)total,
-			(unsigned long long)dropped, pct);
+			(unsigned long long)dropped, label, pct);
 	fflush(stdout);
 }
 
 static void usage(const char *prog)
 {
 	fprintf(stderr,
-		"Usage: %s [-d | -u] [-i interface]\n"
+		"Usage: %s [-d | -u] [-e] [-i interface]\n"
 		"\n"
 		"Drops all inbound IPv4 packets with the RFC 3514 evil bit set.\n"
 		"\n"
@@ -134,6 +135,7 @@ static void usage(const char *prog)
 		"  -u         Uninstall a previously installed program\n"
 		"\n"
 		"Options:\n"
+		"  -e         Evil-only: drop non-evil packets, allow evil ones\n"
 		"  -i IFACE   Attach to specific interface (default: all non-loopback)\n"
 		"  -h         Show this help\n", prog);
 }
@@ -142,12 +144,16 @@ int main(int argc, char **argv)
 {
 	const char *iface = NULL;
 	enum mode mode = MODE_RUN;
+	int evil_only = 0;
 	int opt;
 
-	while ((opt = getopt(argc, argv, "hdui:")) != -1) {
+	while ((opt = getopt(argc, argv, "hdeui:")) != -1) {
 		switch (opt) {
 		case 'i':
 			iface = optarg;
+			break;
+		case 'e':
+			evil_only = 1;
 			break;
 		case 'd':
 			mode = MODE_INSTALL;
@@ -167,16 +173,25 @@ int main(int argc, char **argv)
 	signal(SIGINT, sig_handler);
 	signal(SIGTERM, sig_handler);
 
-	struct evil_filter_bpf *skel = evil_filter_bpf__open_and_load();
+	struct evil_filter_bpf *skel = evil_filter_bpf__open();
 	if (!skel) {
-		fprintf(stderr, "Failed to open and load BPF program\n");
+		fprintf(stderr, "Failed to open BPF program\n");
+		return 1;
+	}
+
+	skel->rodata->evil_only = evil_only;
+
+	if (evil_filter_bpf__load(skel)) {
+		fprintf(stderr, "Failed to load BPF program\n");
+		evil_filter_bpf__destroy(skel);
 		return 1;
 	}
 
 	int prog_fd = bpf_program__fd(skel->progs.evil_filter);
 	int map_fd = bpf_map__fd(skel->maps.stats);
 
-	printf("Attaching evil-filter (XDP):\n");
+	printf("Attaching evil-filter (XDP%s):\n",
+		evil_only ? ", evil-only" : "");
 
 	if (iface) {
 		int ifindex = if_nametoindex(iface);
@@ -220,12 +235,12 @@ int main(int argc, char **argv)
 	printf("Running... Ctrl+C to stop\n\n");
 
 	while (!exiting) {
-		print_stats(map_fd, 0);
+		print_stats(map_fd, evil_only, 0);
 		sleep(1);
 	}
 
 	printf("\n\nFinal: ");
-	print_stats(map_fd, 1);
+	print_stats(map_fd, evil_only, 1);
 
 	printf("\nCleaning up:\n");
 	detach_all();
