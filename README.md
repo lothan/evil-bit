@@ -1,6 +1,6 @@
 # evil-bit
 
-eBPF tooling to implement [RFC 3514](https://www.rfc-editor.org/rfc/rfc3514) — the "evil bit" in the IPv4 header.
+eBPF tooling to implement [RFC 3514](https://www.rfc-editor.org/rfc/rfc3514) - the "evil bit" in the IPv4 header.
 
 - **evil-set**: Sets the evil bit on all outbound packets
 - **evil-filter**: Drops all inbound packets with the evil bit set
