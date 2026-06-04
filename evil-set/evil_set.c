@@ -59,6 +59,7 @@ static int attach_tc(int prog_fd, int ifindex, const char *name)
 	memset(&a->opts, 0, sizeof(a->opts));
 	a->opts.sz = sizeof(a->opts);
 	a->opts.prog_fd = prog_fd;
+	a->opts.flags = BPF_TC_F_REPLACE;
 
 	err = bpf_tc_attach(&a->hook, &a->opts);
 	if (err) {
